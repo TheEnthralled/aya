@@ -112,6 +112,29 @@ pub(crate) fn bpf_create_map(
         }
     }
 
+    if let aya_obj::Map::StructOps(m) = def {
+        // The value is a type of the kernel's, named by its id in the kernel's
+        // BTF. The kernel still requires the object's BTF alongside it.
+        u.btf_vmlinux_value_type_id = m.btf_vmlinux_value_type_id;
+        u.btf_fd = btf_fd.map_or_default(|fd| fd.as_raw_fd()) as u32;
+    }
+
+    // The contents of a data section are described by a DATASEC. Passing it
+    // lets the kernel find the fields it gives a meaning to, such as a
+    // `bpf_spin_lock` in a global variable. The verifier refuses programs
+    // that use such a field in a map created without BTF.
+    let has_data_btf = if let aya_obj::Map::Legacy(m) = def
+        && let Some(btf_value_type_id) = m.btf_value_type_id
+        && let Some(btf_fd) = btf_fd
+    {
+        u.btf_fd = btf_fd.as_raw_fd() as u32;
+        u.btf_key_type_id = 0;
+        u.btf_value_type_id = btf_value_type_id;
+        true
+    } else {
+        false
+    };
+
     // https://github.com/torvalds/linux/commit/ad5b177bd
     // The map name was added as a parameter in kernel 4.15+ so we skip adding it on
     // older kernels for compatibility
@@ -122,7 +145,19 @@ pub(crate) fn bpf_create_map(
             .copy_from_slice(unsafe { mem::transmute::<&[u8], &[c_char]>(&name_bytes[..len]) });
     }
 
-    bpf_map_create(&mut attr)
+    match bpf_map_create(&mut attr) {
+        // A data map does not need BTF to be created, and a kernel may refuse
+        // BTF it does not understand. Retry without it, like libbpf does:
+        // https://github.com/libbpf/libbpf/blob/f5dcbae73/src/libbpf.c#L5407-L5419
+        Err(_) if has_data_btf => {
+            let u = unsafe { &mut attr.__bindgen_anon_1 };
+            u.btf_fd = 0;
+            u.btf_key_type_id = 0;
+            u.btf_value_type_id = 0;
+            bpf_map_create(&mut attr)
+        }
+        result => result,
+    }
 }
 
 pub(crate) fn bpf_pin_object(fd: BorrowedFd<'_>, path: &CStr) -> io::Result<()> {
@@ -148,7 +183,7 @@ pub(crate) struct EbpfLoadProgramAttrs<'a> {
     pub(crate) insns: &'a [bpf_insn],
     pub(crate) license: &'a CStr,
     pub(crate) kernel_version: u32,
-    pub(crate) expected_attach_type: Option<bpf_attach_type>,
+    pub(crate) expected_attach_type: Option<u32>,
     pub(crate) prog_btf_fd: Option<BorrowedFd<'a>>,
     pub(crate) attach_btf_obj_fd: Option<BorrowedFd<'a>>,
     pub(crate) attach_btf_id: Option<u32>,
@@ -179,7 +214,7 @@ pub(crate) fn bpf_load_program(
     u.prog_flags = aya_attr.flags;
     u.prog_type = aya_attr.ty as u32;
     if let Some(v) = aya_attr.expected_attach_type {
-        u.expected_attach_type = v as u32;
+        u.expected_attach_type = v;
     }
     u.insns = aya_attr.insns.as_ptr().expose_provenance() as u64;
     u.insn_cnt = aya_attr.insns.len() as u32;
@@ -1270,6 +1305,7 @@ pub(crate) fn probe_bpf_global_data() -> io::Result<bool> {
             section_kind: EbpfSectionKind::Maps,
             symbol_index: None,
             data: Vec::new(),
+            btf_value_type_id: None,
         }),
         "aya_global",
         None,
@@ -1431,6 +1467,33 @@ pub(crate) fn probe_btf_datasec_zero() -> io::Result<bool> {
     // Linux 5.12 allowed DATASECs with zero entries; their section size must still be non-zero.
     // https://github.com/torvalds/linux/commit/13ca51d5e
     let datasec_type = BtfType::DataSec(DataSec::new(name_offset, Vec::new(), 4));
+    btf.add_type(datasec_type);
+
+    feature_probe_result(
+        bpf_load_btf(btf.to_bytes().as_slice(), &mut [], Default::default()),
+        &[EINVAL],
+    )
+}
+
+pub(crate) fn probe_btf_datasec_question_mark() -> io::Result<bool> {
+    let mut btf = Btf::new();
+    let name_offset = btf.add_string("int");
+    let int_type = BtfType::Int(Int::new(name_offset, 4, IntEncoding::Signed, 0));
+    let int_type_id = btf.add_type(int_type);
+
+    let name_offset = btf.add_string("foo");
+    let var_type = BtfType::Var(Var::new(name_offset, int_type_id, VarLinkage::Static));
+    let var_type_id = btf.add_type(var_type);
+
+    // Linux 6.9 allowed DATASEC names starting with `?`.
+    // https://github.com/torvalds/linux/commit/bd70a8fb7ca4
+    let name_offset = btf.add_string("?.data");
+    let variables = vec![DataSecEntry {
+        btf_type: var_type_id,
+        offset: 0,
+        size: 4,
+    }];
+    let datasec_type = BtfType::DataSec(DataSec::new(name_offset, variables, 4));
     btf.add_type(datasec_type);
 
     feature_probe_result(
