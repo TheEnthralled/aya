@@ -47,12 +47,14 @@ bpf_file!(
     POINTER_RELOC_BTF => "pointer_reloc.bpf.target.o",
     STRUCT_FLAVORS_RELOC_BPF => "struct_flavors_reloc.bpf.o",
     STRUCT_FLAVORS_RELOC_BTF => "struct_flavors_reloc.bpf.target.o",
+    STRUCT_OPS => "struct_ops.bpf.o",
 
     TEXT_64_64_RELOC => "text_64_64_reloc.o",
     VARIABLES_RELOC => "variables_reloc.bpf.o",
     FUNC_INFO_MISSING_CALLEE => "func_info_missing_callee.bpf.o",
     FUNC_INFO_MISSING_PROGRAM => "func_info_missing_program.bpf.o",
     FUNC_INFO_ABSENT => "func_info_absent.bpf.o",
+    GLOBAL_SPIN_LOCK => "global_spin_lock.bpf.o",
 
     ARRAY => "array",
     BLOOM_FILTER => "bloom-filter",
