@@ -5022,6 +5022,33 @@ mod tests {
     }
 
     #[test]
+    fn test_struct_ops_const_typedef_instance() {
+        // The instance is declared as `const qdisc_ops_t fifo`, where
+        //   typedef struct Qdisc_ops qdisc_ops_t;
+        let (obj, struct_type_id, result) =
+            parse_struct_ops_instance_of("Qdisc_ops", |btf, struct_type_id| {
+                let typedef_name_offset = btf.add_string("qdisc_ops_t");
+                let typedef = btf.add_type(BtfType::Typedef(btf::Typedef::new(
+                    typedef_name_offset,
+                    struct_type_id,
+                )));
+                btf.add_type(BtfType::Const(btf::Const::new(typedef)))
+            });
+        result.unwrap();
+
+        // The typedef and the modifier are skipped to find the struct.
+        let struct_ops_info = &obj.struct_ops["fifo"];
+        assert_eq!(struct_ops_info.struct_name, "Qdisc_ops");
+        assert_eq!(struct_ops_info.type_id, struct_type_id);
+        assert_eq!(struct_ops_info.func_ptrs.len(), 1);
+        assert_eq!(struct_ops_info.func_ptrs[0].name, "enqueue");
+        assert_eq!(
+            struct_ops_info.func_ptrs[0].program.as_deref(),
+            Some("bpf_fifo_enqueue")
+        );
+    }
+
+    #[test]
     fn test_struct_ops_anonymous_type() {
         // The instance is declared as `struct { ... } fifo`.
         let (obj, _, result) = parse_struct_ops_instance_of("", |_, struct_type_id| struct_type_id);
