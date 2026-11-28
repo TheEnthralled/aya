@@ -5526,6 +5526,8 @@ pub aya_obj::obj::ParseError::NoValidRelocationFound::section: alloc::string::St
 pub aya_obj::obj::ParseError::SectionError
 pub aya_obj::obj::ParseError::SectionError::error: object::read::Error
 pub aya_obj::obj::ParseError::SectionError::index: usize
+pub aya_obj::obj::ParseError::StructOpsAnonymousType
+pub aya_obj::obj::ParseError::StructOpsAnonymousType::name: alloc::string::String
 pub aya_obj::obj::ParseError::StructOpsInstanceOverlap
 pub aya_obj::obj::ParseError::StructOpsInstanceOverlap::name: alloc::string::String
 pub aya_obj::obj::ParseError::StructOpsInstanceOverlap::other_name: alloc::string::String
@@ -6264,6 +6266,8 @@ pub aya_obj::ParseError::NoValidRelocationFound::section: alloc::string::String
 pub aya_obj::ParseError::SectionError
 pub aya_obj::ParseError::SectionError::error: object::read::Error
 pub aya_obj::ParseError::SectionError::index: usize
+pub aya_obj::ParseError::StructOpsAnonymousType
+pub aya_obj::ParseError::StructOpsAnonymousType::name: alloc::string::String
 pub aya_obj::ParseError::StructOpsInstanceOverlap
 pub aya_obj::ParseError::StructOpsInstanceOverlap::name: alloc::string::String
 pub aya_obj::ParseError::StructOpsInstanceOverlap::other_name: alloc::string::String

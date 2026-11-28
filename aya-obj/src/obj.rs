@@ -1192,6 +1192,12 @@ impl Object {
                     for entry in &datasec.entries {
                         let (var, s, type_id) = parse_struct_from_datasec_entry(btf, entry)?;
                         let name = btf.string_at(var.name_offset)?.to_string();
+                        // The kernel's struct is found by name, which an
+                        // anonymous struct does not have.
+                        let struct_name = btf.string_at(s.name_offset)?.to_string();
+                        if struct_name.is_empty() {
+                            return Err(ParseError::StructOpsAnonymousType { name });
+                        }
                         let func_ptrs = parse_struct_ops_func_ptrs(btf, s)?;
 
                         let var_symbol = name_to_sec_syms
@@ -1248,7 +1254,7 @@ impl Object {
                             name,
                             StructOpsInfo {
                                 type_id,
-                                struct_name: btf.string_at(s.name_offset)?.to_string(),
+                                struct_name,
                                 is_link,
                                 is_optional,
                                 data,
@@ -1595,6 +1601,9 @@ pub enum ParseError {
 
     #[error("struct_ops instance {name} overlaps struct_ops instance {other_name}")]
     StructOpsInstanceOverlap { name: String, other_name: String },
+
+    #[error("struct_ops instance {name} has an anonymous struct type")]
+    StructOpsAnonymousType { name: String },
 
     /// No BTF parsed for object
     #[error("no BTF parsed for object")]
@@ -4923,6 +4932,106 @@ mod tests {
             struct_ops_info.func_ptrs[0].program.as_deref(),
             Some("bpf_fifo_enqueue")
         );
+    }
+
+    /// Parses a `.struct_ops` section holding one instance, `fifo`, whose
+    /// variable is declared with the type `var_type`. The struct has an `id`
+    /// and an `enqueue` member, the latter pointing to `bpf_fifo_enqueue`.
+    ///
+    /// Returns the object, the type id of the struct, and the result of
+    /// parsing the section.
+    fn parse_struct_ops_instance_of(
+        struct_name: &str,
+        var_type: impl FnOnce(&mut Btf, u32) -> u32,
+    ) -> (Object, u32, Result<(), ParseError>) {
+        let mut obj = fake_obj();
+        let mut btf = Btf::new();
+        let fake_type_info = fake_qdisc_type_info(&mut btf);
+
+        let id_name_offset = btf.add_string("id");
+        let enqueue_name_offset = btf.add_string("enqueue");
+        let enqueue_ptr = btf.add_type(BtfType::Ptr(btf::Ptr::new(0, fake_type_info["enqueue"])));
+        let struct_name_offset = if struct_name.is_empty() {
+            0
+        } else {
+            btf.add_string(struct_name)
+        };
+        let struct_type_id = btf.add_type(BtfType::Struct(Struct::new(
+            struct_name_offset,
+            vec![
+                BtfMember {
+                    name_offset: id_name_offset,
+                    btf_type: fake_type_info["char[]"],
+                    offset: 128,
+                },
+                BtfMember {
+                    name_offset: enqueue_name_offset,
+                    btf_type: enqueue_ptr,
+                    offset: 320,
+                },
+            ],
+            176,
+        )));
+
+        let var_type_id = var_type(&mut btf, struct_type_id);
+        let var_name_offset = btf.add_string("fifo");
+        let var = btf.add_type(BtfType::Var(Var::new(
+            var_name_offset,
+            var_type_id,
+            btf::VarLinkage::Global,
+        )));
+        let section_name_offset = btf.add_string(".struct_ops");
+        btf.add_type(BtfType::DataSec(DataSec::new(
+            section_name_offset,
+            vec![DataSecEntry {
+                btf_type: var,
+                offset: 0,
+                size: 176,
+            }],
+            0,
+        )));
+
+        let qdisc_ops_mapping = vec![
+            ("id", None),
+            ("enqueue", Some(("bpf_fifo_enqueue", 0x28u64))),
+        ];
+        let relocs = fake_relocations(
+            &mut obj,
+            "struct_ops",
+            PROGRAM_SECTION_INDEX_OFFSET,
+            &qdisc_ops_mapping,
+        );
+        fake_sym_with_kind(
+            &mut obj,
+            STRUCT_OPS_SECTION_INDEX,
+            SymbolKind::Data,
+            0,
+            "fifo",
+            176,
+        );
+
+        let btf_data = btf.to_bytes();
+        let btf_section = fake_section(EbpfSectionKind::Btf, ".BTF", &btf_data, None);
+        obj.parse_section(btf_section).unwrap();
+
+        let data = vec![0u8; 176];
+        let struct_ops_section = fake_struct_ops_section(STRUCT_OPS_SECTION_INDEX, &data, relocs);
+        let result = obj.parse_section(struct_ops_section);
+
+        (obj, struct_type_id, result)
+    }
+
+    #[test]
+    fn test_struct_ops_anonymous_type() {
+        // The instance is declared as `struct { ... } fifo`.
+        let (obj, _, result) = parse_struct_ops_instance_of("", |_, struct_type_id| struct_type_id);
+
+        assert_matches!(
+            result,
+            Err(ParseError::StructOpsAnonymousType { name }) if name == "fifo"
+        );
+        assert!(obj.struct_ops.is_empty());
+        assert!(obj.struct_ops_attachments.is_empty());
     }
 
     #[test]
