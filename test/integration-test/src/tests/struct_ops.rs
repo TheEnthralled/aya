@@ -212,6 +212,46 @@ fn struct_ops_link() {
     assert!(!registered("aya_link"));
 }
 
+/// Two instances that share programs can be loaded and registered together.
+#[test]
+fn struct_ops_shared_programs() {
+    if !struct_ops_supported(true) {
+        return;
+    }
+    let _netns = NetNsGuard::new().unwrap();
+
+    let mut bpf = EbpfLoader::new()
+        .create_struct_ops("aya_link")
+        .load(crate::STRUCT_OPS)
+        .unwrap();
+
+    // The two instances share every program but the one for `init`.
+    let mut plain = bpf.struct_ops_mut("aya_plain").unwrap();
+    plain.load().unwrap();
+
+    // The shared programs are loaded by now, and are left as they are.
+    let mut link = bpf.struct_ops_mut("aya_link").unwrap();
+    link.load().unwrap();
+    // So are all of them when the instance is loaded again.
+    link.load().unwrap();
+    link.attach().unwrap();
+
+    let mut plain = bpf.struct_ops_mut("aya_plain").unwrap();
+    plain.attach().unwrap();
+
+    assert!(registered("aya_plain"));
+    assert!(registered("aya_link"));
+
+    // Both instances call their own `init` program.
+    use_congestion_control("aya_plain").unwrap();
+    use_congestion_control("aya_link").unwrap();
+    assert_eq!(init_calls(&bpf), 2);
+
+    drop(bpf);
+    assert!(!registered("aya_plain"));
+    assert!(!registered("aya_link"));
+}
+
 /// The algorithm of [`struct_ops`], written in Rust with the `struct_ops`
 /// macro.
 #[test]
